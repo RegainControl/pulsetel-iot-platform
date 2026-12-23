@@ -1,0 +1,91 @@
+services:
+  mysql:
+    image: mysql:8.4
+    container_name: pulsetel-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Run scripts/init.sh or scripts/init.bat first}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-pulsetel_iot}
+      MYSQL_USER: ${DB_USERNAME:-pulsetel}
+      MYSQL_PASSWORD: ${DB_PASSWORD:?Run scripts/init.sh or scripts/init.bat first}
+    ports:
+      - "${MYSQL_PORT:-3306}:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+    command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-p${MYSQL_ROOT_PASSWORD}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: pulsetel-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru"]
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+
+  mqtt:
+    image: eclipse-mosquitto:2.0
+    container_name: pulsetel-mqtt
+    restart: unless-stopped
+    ports:
+      - "${MQTT_PORT:-1883}:1883"
+      - "${MQTT_WS_PORT:-9001}:9001"
+    volumes:
+      - ./config/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - mosquitto-data:/mosquitto/data
+    healthcheck:
+      test: ["CMD", "mosquitto_pub", "-h", "localhost", "-t", "health", "-m", "ok"]
+      interval: 15s
+      timeout: 3s
+      retries: 5
+
+  app:
+    build: .
+    container_name: pulsetel-app
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    ports:
+      - "${APP_PORT:-8080}:8080"
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+      DB_URL: jdbc:mysql://mysql:3306/${MYSQL_DATABASE:-pulsetel_iot}?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
+      DB_USERNAME: ${DB_USERNAME:-pulsetel}
+      DB_PASSWORD: ${DB_PASSWORD:?Run scripts/init.sh or scripts/init.bat first}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      MQTT_BROKER_URL: tcp://mqtt:1883
+      JWT_SECRET: ${JWT_SECRET:?Run scripts/init.sh or scripts/init.bat first}
+      IOT_DEMO_USERNAME: ${IOT_DEMO_USERNAME:-admin}
+      IOT_DEMO_PASSWORD: ${IOT_DEMO_PASSWORD:?Run scripts/init.sh or scripts/init.bat first}
+      IOT_API_AUTH_ENABLED: ${IOT_API_AUTH_ENABLED:-true}
+
+  web:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    container_name: pulsetel-web
+    restart: unless-stopped
+    depends_on:
+      - app
+    ports:
+      - "${FRONTEND_PORT:-8081}:80"
+
+volumes:
+  mysql-data:
+  redis-data:
+  mosquitto-data:
